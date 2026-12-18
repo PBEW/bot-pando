@@ -17,6 +17,7 @@ import discord
 from discord.ext import commands
 
 from core.embeds import COLOR_DANGER, COLOR_INFO, COLOR_MAIN, COLOR_OK, dm_embed, job_embed
+from core.staffpick import PagedSelect, has_staff_role, role_staff
 from core.utils import (
     BUSY_TEXT,
     TimeParseError,
@@ -273,18 +274,12 @@ def from_iso_local(value: str, tz) -> dt.datetime:
     return parsed.astimezone(tz)
 
 
-def is_staff(cfg, member) -> bool:
-    if getattr(member, "bot", False):
-        return False
-    allowed = set(cfg.staff_role_ids)
-    return bool(allowed) and any(r.id in allowed for r in getattr(member, "roles", []))
+is_staff = has_staff_role  # ชื่อเดิม (settings/แผงอื่นอาจเรียกอยู่)
 
 
 # ----------------------------------------------------------------- views
 class GameBookView(discord.ui.View):
     """หน้าจองของลูกค้า (เห็นคนเดียว): เลือกพนักงาน → จำนวนชั่วโมง → กรอกวันเวลา"""
-
-    PAGE_SIZE = 25  # Discord ให้ตัวเลือกใน Select ได้สูงสุด 25
 
     def __init__(
         self, cog: "GameBookingCog", customer: discord.abc.User, staff: list[tuple[discord.Member, str]]
@@ -297,21 +292,20 @@ class GameBookView(discord.ui.View):
         self.staff_free = ""  # เวลาว่างที่พนักงานคนที่เลือกลงไว้ (ดูประกอบ ไม่บังคับ)
         self.hours = 1
         # เฉพาะคนที่มี Role พนักงาน: [(member, คำอธิบายเวลาว่าง)] — คนที่ลงเวลาว่างไว้อยู่บนสุด
-        self.staff_list = staff
-        self.page = 0
-        self.pages = max(1, -(-len(staff) // self.PAGE_SIZE))
-
-        self.staff_select = discord.ui.Select(placeholder="💃 เลือกพนักงาน", row=0, options=[discord.SelectOption(label="-")])
-        self.staff_select.callback = self._on_staff
-        self.add_item(self.staff_select)
-        if self.pages > 1:
-            self.prev_button = discord.ui.Button(label="หน้าก่อน", emoji="◀️", style=discord.ButtonStyle.secondary, row=3)
-            self.next_button = discord.ui.Button(label="หน้าถัดไป", emoji="▶️", style=discord.ButtonStyle.secondary, row=3)
-            self.prev_button.callback = self._prev_page
-            self.next_button.callback = self._next_page
-            self.add_item(self.prev_button)
-            self.add_item(self.next_button)
-        self._fill_staff_page()
+        self.staff_picker = PagedSelect(
+            self,
+            [
+                discord.SelectOption(
+                    label=m.display_name[:100], value=str(m.id), description=desc[:100],
+                    emoji="🟢" if desc.startswith("ว่าง") else "⚪",
+                )
+                for m, desc in staff
+            ],
+            placeholder="💃 เลือกพนักงานที่อยากเล่นด้วย",
+            row=0,
+            nav_row=3,
+            on_select=self._on_staff,
+        )
 
         max_hours = max(1, min(int(opt(self.cfg, "max_hours")), 24))
         self.hours_select = discord.ui.Select(
@@ -325,34 +319,6 @@ class GameBookView(discord.ui.View):
         )
         self.hours_select.callback = self._on_hours
         self.add_item(self.hours_select)
-
-    def _fill_staff_page(self) -> None:
-        chunk = self.staff_list[self.page * self.PAGE_SIZE:(self.page + 1) * self.PAGE_SIZE]
-        self.staff_select.options = [
-            discord.SelectOption(
-                label=m.display_name[:100],
-                value=str(m.id),
-                description=desc[:100],
-                emoji="🟢" if desc.startswith("ว่าง") else "⚪",
-                default=self.staff is not None and m.id == self.staff.id,
-            )
-            for m, desc in chunk
-        ]
-        page_note = f" (หน้า {self.page + 1}/{self.pages})" if self.pages > 1 else ""
-        self.staff_select.placeholder = f"💃 เลือกพนักงานที่อยากเล่นด้วย{page_note}"
-        if self.pages > 1:
-            self.prev_button.disabled = self.page == 0
-            self.next_button.disabled = self.page >= self.pages - 1
-
-    async def _prev_page(self, interaction: discord.Interaction) -> None:
-        self.page = max(0, self.page - 1)
-        self._fill_staff_page()
-        await interaction.response.edit_message(embed=self.embed(), view=self)
-
-    async def _next_page(self, interaction: discord.Interaction) -> None:
-        self.page = min(self.pages - 1, self.page + 1)
-        self._fill_staff_page()
-        await interaction.response.edit_message(embed=self.embed(), view=self)
 
     @property
     def price(self) -> float:
@@ -396,14 +362,13 @@ class GameBookView(discord.ui.View):
 
     async def _on_staff(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild or self.cog.bot.get_guild(self.cfg.guild_id)
-        member = guild.get_member(int(self.staff_select.values[0])) if guild else None
+        member = guild.get_member(int(self.staff_picker.selected[0])) if guild else None
         # เช็กซ้ำตอนกด: ระหว่างเปิดหน้าจองค้างไว้ อาจโดนถอด Role / ออกจากเซิร์ฟไปแล้ว
         if member is None or not is_staff(self.cfg, member):
             await interaction.response.send_message("⚠️ คนนี้ไม่ได้เป็นพนักงานของร้านแล้วค่ะ เลือกคนอื่นนะคะ", ephemeral=True)
             return
         self.staff = member
         self.staff_free = await self.cog.free_text(member.id)
-        self._fill_staff_page()  # ให้ชื่อที่เลือกค้างอยู่ในช่อง
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
     async def _on_hours(self, interaction: discord.Interaction) -> None:
@@ -612,14 +577,7 @@ class GameBookingCog(commands.Cog):
     async def bookable_staff(self, guild: discord.Guild | None, *, exclude_id: int = 0) -> list[tuple[discord.Member, str]]:
         """พนักงานที่มี Role พนักงาน (roles.staff) เท่านั้น — คนทั่วไป/บอทไม่ขึ้น
         เรียง: คนที่ลงเวลาว่างไว้ก่อน (ว่างเร็วสุดขึ้นบน) → ที่เหลือตามชื่อ"""
-        if guild is None:
-            return []
-        members: dict[int, discord.Member] = {}
-        for rid in self.cfg.staff_role_ids:
-            role = guild.get_role(rid)
-            for m in role.members if role else []:
-                if m.id != exclude_id and is_staff(self.cfg, m):
-                    members[m.id] = m
+        members = {m.id: m for m in role_staff(self.cfg, guild, exclude=[exclude_id])}
         if not members:
             return []
         days = max(1, min(int(opt(self.cfg, "max_days_ahead")) or 7, 7))
