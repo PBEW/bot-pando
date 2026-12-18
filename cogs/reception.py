@@ -34,6 +34,7 @@ from core.utils import (
     send_dm,
     to_iso,
 )
+from core.staffpick import PagedSelect, has_staff_role, role_staff
 from core.vip_logic import active_tier, cycle_month_key, vip_only_problem
 from cogs.attendance import accept_label
 
@@ -249,16 +250,26 @@ class OpenBillWizard(discord.ui.View):
         )
         staff_hint = " (เลือกได้หลายคน)" if max_staff > 1 else ""
 
-        # เมนูเลือกสมาชิกของ Discord พิมพ์ค้นหาชื่อได้ (เมนูรายการปกติแสดงได้แค่ 25 คนและค้นหาไม่ได้)
-        # ตรวจตอนเลือกว่าเป็นพนักงานที่เข้างานอยู่ (บิลย้อนหลัง = มี Role พนักงาน) — รายชื่อคนเข้างานแสดงในกล่องด้านบน
-        self.staff_select = discord.ui.UserSelect(
-            placeholder=f"💃 พิมพ์ค้นหาพนักงาน{'' if backfill else 'ที่เข้างานอยู่'}{staff_hint}",
-            min_values=1,
-            max_values=max(1, min(max_staff, 25)),
+        # รายชื่อเฉพาะคนที่มี Role พนักงาน (เมนูค้นหาสมาชิกของ Discord กรอง Role ไม่ได้ ลูกค้าก็ขึ้นมาด้วย)
+        # บิลปกติ = เฉพาะคนที่กดเข้างานอยู่ · บิลย้อนหลัง = พนักงานทุกคน (คนที่เข้างานวันนี้ขึ้นก่อน)
+        guild = getattr(opener, "guild", None) or cog.bot.get_guild(self.cfg.guild_id)
+        people = role_staff(self.cfg, guild, only_ids=None if backfill else list(self.today))
+        people.sort(key=lambda m: m.id not in self.today)  # sort คงลำดับชื่อเดิมไว้ (stable)
+        self.staff_picker = PagedSelect(
+            self,
+            [
+                discord.SelectOption(
+                    label=m.display_name[:100], value=str(m.id), description=self._staff_hint(m.id),
+                    emoji="🟢" if m.id in self.today else "⚪",
+                )
+                for m in people
+            ],
+            placeholder=f"💃 เลือกพนักงาน{'' if backfill else 'ที่เข้างานอยู่'}{staff_hint}",
             row=1,
+            nav_row=4,
+            on_select=self._on_staff,
+            max_values=max_staff,
         )
-        self.staff_select.callback = self._on_staff
-        self.add_item(self.staff_select)
 
         # บริการที่ลูกค้าจองเองนอกเวลาร้าน (🎮 เล่นเกม) ไม่อยู่ในหน้าเปิดบิลของรีเซปชั่น
         services = [s for s in self.cfg.bookable_services() if not s.get("outside_hours")]
@@ -446,23 +457,19 @@ class OpenBillWizard(discord.ui.View):
         return [k for k in self.service_keys if (self.cfg.service(k) or {}).get("per_unit")]
 
     async def _on_staff(self, interaction: discord.Interaction) -> None:
-        picked = list(self.staff_select.values)
-        if self.backfill:
-            allowed = set(self.cfg.staff_role_ids)
-            bad = [m for m in picked if getattr(m, "bot", False) or (
-                allowed and not any(r.id in allowed for r in getattr(m, "roles", []))
-            )]
-            why = "ไม่ใช่พนักงาน (ไม่มี Role พนักงาน)"
-        else:
-            bad = [m for m in picked if m.id not in self.today]
-            why = "ยังไม่ได้กดเข้างาน / ออกงานแล้ว"
+        # รายชื่อกรองไว้แล้วตอนเปิดแผง — เช็กซ้ำเผื่อโดนถอด Role ระหว่างเปิดแผงค้างไว้
+        guild = interaction.guild or self.cog.bot.get_guild(self.cfg.guild_id)
+        picked = [int(v) for v in self.staff_picker.selected]
+        bad = [sid for sid in picked if not has_staff_role(self.cfg, guild.get_member(sid) if guild else None)]
         if bad:
-            await interaction.response.send_message(
-                f"⚠️ {' '.join(m.mention for m in bad)} {why} — เลือกใหม่อีกครั้งค่ะ", ephemeral=True
-            )
-            return
-        self.staff_ids = [m.id for m in picked]
+            self.staff_picker.selected = [str(sid) for sid in picked if sid not in bad]
+            self.staff_picker.refresh()
+        self.staff_ids = [sid for sid in picked if sid not in bad]
         await self._refresh(interaction)
+        if bad:
+            await interaction.followup.send(
+                f"⚠️ {' '.join(f'<@{sid}>' for sid in bad)} ไม่มี Role พนักงานแล้ว เอาออกจากบิลให้แล้วค่ะ", ephemeral=True
+            )
 
     async def _on_services(self, interaction: discord.Interaction) -> None:
         self.service_keys = list(self.service_select.values)
@@ -549,16 +556,21 @@ class OpenBillWizard(discord.ui.View):
         )
         embed.add_field(
             name="💃 พนักงาน" + (f" ({len(self.staff_ids)} คน)" if len(self.staff_ids) > 1 else ""),
-            value=" ".join(f"<@{s}>" for s in self.staff_ids) if self.staff_ids else "*ยังไม่เลือก*",
+            # หลายคน: คนแรก = พนักงานหลัก (ได้ปุ่มรับงาน/ปฏิเสธ) — บอกให้ชัด เลือกใหม่ได้ถ้าไม่ใช่คนที่ต้องการ
+            value=(
+                f"⭐ <@{self.staff_ids[0]}> (หลัก)" + "".join(f"\n<@{s}>" for s in self.staff_ids[1:])
+                if len(self.staff_ids) > 1
+                else " ".join(f"<@{s}>" for s in self.staff_ids) or "*ยังไม่เลือก*"
+            ),
             inline=True,
         )
         if not self.staff_ids and self.today:
-            # รายชื่อคนที่เข้างานอยู่ (เมนูเลือกเป็นช่องค้นหา จึงแสดงรายชื่อ + งานที่รับไว้ตรงนี้แทน)
+            # รายชื่อคนที่เข้างานอยู่ + งานที่รับเต็มๆ (ในช่องเลือกตัดคำอธิบายไว้ที่ 100 ตัวอักษร)
             lines, used = [], 0
             for sid in self.today:
                 line = f"🟢 <@{sid}> · {self._staff_hint(sid)}"
                 if used + len(line) > 980:
-                    lines.append(f"… และอีก {len(self.today) - len(lines)} คน (พิมพ์ชื่อค้นหาในช่องเลือกพนักงาน)")
+                    lines.append(f"… และอีก {len(self.today) - len(lines)} คน (ดูในช่องเลือกพนักงาน)")
                     break
                 lines.append(line)
                 used += len(line) + 1
@@ -915,6 +927,11 @@ class ReceptionPanel(discord.ui.View):
         attendance = interaction.client.get_cog("AttendanceCog")
         today = await attendance.today_prefs() if attendance else {}
         wizard = OpenBillWizard(cog, interaction.user, today, backfill=True)
+        if wizard.staff_picker.empty:
+            await interaction.response.send_message(
+                "⚠️ ไม่พบสมาชิกที่มี Role พนักงานค่ะ — เช็ก `roles.staff` ใน config", ephemeral=True
+            )
+            return
         await interaction.response.send_message(embed=await wizard.summary_embed(), view=wizard, ephemeral=True)
 
     # แถว 2: จัดการบิลตามเลขที่
@@ -1087,6 +1104,12 @@ class ReceptionCog(commands.Cog):
             )
             return
         wizard = OpenBillWizard(self, interaction.user, today)
+        if wizard.staff_picker.empty:
+            await interaction.response.send_message(
+                "⚠️ คนที่กดเข้างานอยู่ตอนนี้ไม่มีใครมี Role พนักงานค่ะ — เช็ก Role ของพนักงาน หรือ `roles.staff` ใน config",
+                ephemeral=True,
+            )
+            return
         await interaction.response.send_message(
             embed=await wizard.summary_embed(), view=wizard, ephemeral=True
         )

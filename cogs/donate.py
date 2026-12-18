@@ -13,6 +13,7 @@ from discord.ext import commands
 
 from core.embeds import COLOR_DANGER, COLOR_GOLD, COLOR_MAIN, dm_embed
 from core.pricing import SHOP_ID, job_staff_ids, job_staff_split, split_revenue
+from core.staffpick import PagedSelect, has_staff_role
 from core.utils import BUSY_TEXT, busy, from_iso, money, now_utc, send_dm, to_iso
 
 log = logging.getLogger("olp.donate")
@@ -85,13 +86,14 @@ class DonateView(discord.ui.View):
                     description="หารเท่ากันให้พนักงานทุกคนที่เข้างานอยู่ตอนนี้",
                 )
             )
+        # เฉพาะคนที่มี Role พนักงานและเข้างานอยู่ · เกิน 25 ตัวเลือกมีปุ่มเปลี่ยนหน้า (แถว 3)
         options += [
-            discord.SelectOption(label=m.display_name[:100], value=str(m.id), emoji="💃", description="เข้างานอยู่")
-            for m in staff[:23]
+            discord.SelectOption(label=m.display_name[:100], value=str(m.id), emoji="🟢", description="เข้างานอยู่")
+            for m in staff
         ]
-        self.staff_select = discord.ui.Select(placeholder="💜 เลือกผู้รับโดเนท", options=options, row=0)
-        self.staff_select.callback = self._on_staff
-        self.add_item(self.staff_select)
+        self.staff_picker = PagedSelect(
+            self, options, placeholder="💜 เลือกผู้รับโดเนท", row=0, nav_row=3, on_select=self._on_staff
+        )
 
         kinds = [discord.SelectOption(label="โดเนทเงิน (ระบุยอดเอง)", value="money", emoji="💜", default=True)]
         if self.cfg.service(self.shot_key):
@@ -104,9 +106,7 @@ class DonateView(discord.ui.View):
         return interaction.user.id == self.user.id
 
     async def _on_staff(self, interaction: discord.Interaction) -> None:
-        self.target = self.staff_select.values[0]
-        for option in self.staff_select.options:
-            option.default = option.value == self.target
+        self.target = self.staff_picker.selected[0]
         await interaction.response.edit_message(view=self)
 
     async def _on_kind(self, interaction: discord.Interaction) -> None:
@@ -188,7 +188,8 @@ class DonateCog(commands.Cog):
             return []
         today = await attendance.today_prefs(on_duty_only=True)
         members = [guild.get_member(uid) for uid in today]
-        return [m for m in members if m is not None and not m.bot]
+        # เฉพาะคนที่มี Role พนักงาน (แอดมินที่กดเข้างานแต่ไม่มี Role พนักงาน ไม่รับโดเนท/ไม่ถูกหาร "ทุกคนในร้าน")
+        return sorted((m for m in members if has_staff_role(self.cfg, m)), key=lambda m: m.display_name.casefold())
 
     async def _pending_donation(self, customer_id: int) -> dict | None:
         for job in await self.db.jobs_by_status(["ACCEPTED", "SLIP_PENDING"]):
