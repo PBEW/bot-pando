@@ -38,6 +38,10 @@ class StaffPanel(discord.ui.View):
     async def cancel_clock_in(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._attendance(interaction).cancel_clock_in(interaction)
 
+    @discord.ui.button(label="เวลาว่างเล่นเกม", emoji="🎮", style=discord.ButtonStyle.primary, custom_id="olp:staff:game", row=0)
+    async def game_schedule(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.client.get_cog("GameBookingCog").open_staff_schedule(interaction)
+
     # แถว 2: ข้อมูลของฉัน
     @discord.ui.button(label="ชั่วโมงของฉัน", emoji="🕒", style=discord.ButtonStyle.primary, custom_id="olp:staff:hours", row=1)
     async def my_hours(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -223,6 +227,7 @@ class StaffPanelCog(commands.Cog):
                 ("🕒 ลงเวลา", [
                     ("🟢 เข้างาน", "เลือกงานที่รับวันนี้ แล้วรับ Role On Duty"),
                     ("↩️ ยกเลิกเข้างาน", "กดผิด กดยกเลิกได้ (ไม่นับชั่วโมง)"),
+                    ("🎮 เวลาว่างเล่นเกม", "ลงเวลาว่างรับเล่นเกมนอกเวลาร้าน · ประจำทุกสัปดาห์ / เฉพาะวัน / วันไม่ว่าง"),
                 ]),
                 ("👤 ของฉัน", [
                     ("🕒 ชั่วโมงของฉัน", "ชั่วโมงสะสมรอบนี้"),

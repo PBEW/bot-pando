@@ -91,6 +91,7 @@ class RequestPanel(discord.ui.View):
         super().__init__(timeout=None)
         if not game_enabled:
             self.remove_item(self.game)
+            self.remove_item(self.game_free)
         if not coins_enabled:
             for item in (self.coins_mine, self.coins_redeem, self.coins_top):
                 self.remove_item(item)
@@ -166,6 +167,16 @@ class RequestPanel(discord.ui.View):
     async def game(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.client.get_cog("GameBookingCog").open_booking(interaction)
 
+    @discord.ui.button(
+        label="ใครว่างเล่นเกม",
+        emoji="📅",
+        style=discord.ButtonStyle.secondary,
+        custom_id="olp:request:game_free",
+        row=1,
+    )
+    async def game_free(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.client.get_cog("GameBookingCog").show_availability(interaction)
+
     @discord.ui.button(label="เหรียญของฉัน", emoji="🪙", style=discord.ButtonStyle.primary, custom_id="olp:request:coins", row=2)
     async def coins_mine(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.client.get_cog("CoinsCog").my_coins(interaction)
@@ -220,6 +231,7 @@ def request_panel_embed(cfg, guild: discord.Guild | None = None) -> discord.Embe
         sections.append((
             "🎮 เล่นเกมนอกเวลาร้าน",
             f"จองพนักงานเล่นเกมด้วย **{price:,.0f} บาท/ชม.** เลือกพนักงาน · จำนวนชั่วโมง · วันเวลาเองได้\n"
+            "📅 **ใครว่างเล่นเกม** ดูเวลาว่างของพนักงาน 7 วันข้างหน้า\n"
             "พนักงานกดรับแล้ว บอทส่ง QR ใน DM · เปลี่ยนใจยกเลิกได้จนกว่าจะชำระเงิน",
         ))
     if coin_enabled(cfg):
