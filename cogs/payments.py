@@ -536,6 +536,19 @@ class PaymentsCog(commands.Cog):
         if not await self.cancel_core(job, ["PENDING_STAFF"]):
             return False
 
+        if job.get("opened_by") == job["customer_id"]:
+            # ลูกค้าจองเอง (เช่น เล่นเกมนอกเวลา) — ลูกค้ารู้เรื่องบิลแล้ว ต้องแจ้งว่าพนักงานไม่สะดวก
+            await send_dm(
+                self.bot,
+                job["customer_id"],
+                embed=dm_embed(
+                    "😢 พนักงานไม่สะดวกรับการจอง",
+                    [("🧾", "บิล", f"`#{job['id']}`"), ("💃", "พนักงาน", staff_mentions(job))],
+                    note="ยังไม่มีการเก็บเงิน ลองจองเวลาอื่นหรือพนักงานคนอื่นได้เลยค่ะ",
+                    color=COLOR_DANGER,
+                ),
+            )
+
         for sid in job_staff_ids(job):
             if sid != staff.id:
                 await send_dm(
@@ -716,6 +729,21 @@ class PaymentsCog(commands.Cog):
             jid = job["id"]
 
             if job["status"] == "PENDING_STAFF":
+                if job.get("opened_by") == job["customer_id"] and now >= from_iso(job["start_time"]):
+                    # ลูกค้าจองเอง แต่พนักงานไม่กดรับจนถึงเวลาเริ่ม → ยกเลิก + แจ้งลูกค้า (ยังไม่มีการเก็บเงิน)
+                    if await self.cancel_core(job, ["PENDING_STAFF"]):
+                        await send_dm(
+                            self.bot,
+                            job["customer_id"],
+                            embed=dm_embed(
+                                "⌛ การจองถูกยกเลิก",
+                                [("🧾", "บิล", f"`#{jid}`"), ("💃", "พนักงาน", staff_mentions(job))],
+                                note="พนักงานไม่ได้กดรับทันเวลา ยังไม่มีการเก็บเงิน จองใหม่ได้เลยค่ะ",
+                                color=COLOR_DANGER,
+                            ),
+                        )
+                        await self.notify_admin_text(f"⌛ ยกเลิกการจองบิล `#{jid}` อัตโนมัติ พนักงานไม่กดรับจนถึงเวลาเริ่ม")
+                    continue
                 if now - from_iso(job["created_at"]) >= staff_wait and await self._once(f"stale:staff:{jid}"):
                     waiting = [s for s in job_staff_ids(job) if s not in (job.get("accepted_by") or [])]
                     await self.notify_admin_text(

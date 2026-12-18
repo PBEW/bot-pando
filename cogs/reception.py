@@ -260,7 +260,8 @@ class OpenBillWizard(discord.ui.View):
         self.staff_select.callback = self._on_staff
         self.add_item(self.staff_select)
 
-        services = self.cfg.bookable_services()
+        # บริการที่ลูกค้าจองเองนอกเวลาร้าน (🎮 เล่นเกม) ไม่อยู่ในหน้าเปิดบิลของรีเซปชั่น
+        services = [s for s in self.cfg.bookable_services() if not s.get("outside_hours")]
         self.service_select = discord.ui.Select(
             placeholder="🛎️ เลือกบริการ (เลือกได้มากกว่า 1)",
             min_values=1,

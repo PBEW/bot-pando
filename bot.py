@@ -40,6 +40,7 @@ EXTENSIONS = [
     "cogs.donate",
     "cogs.settings",
     "cogs.coins",
+    "cogs.gamebooking",
 ]
 
 
