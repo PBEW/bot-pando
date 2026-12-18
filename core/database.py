@@ -227,6 +227,19 @@ CREATE TABLE IF NOT EXISTS withdrawals (
 );
 CREATE INDEX IF NOT EXISTS idx_withdrawals_time ON withdrawals(created_at);
 
+-- เวลาว่างรับเล่นเกมนอกเวลาร้าน (พนักงานลงเองในเมนูพนักงาน) — ลูกค้าดูได้ใน /panel_request
+CREATE TABLE IF NOT EXISTS game_availability (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    kind       TEXT    NOT NULL,   -- WEEKLY (ประจำทุกสัปดาห์) | DATE (เพิ่มเฉพาะวัน) | OFF (วันนั้นไม่ว่างทั้งวัน)
+    weekday    INTEGER,            -- WEEKLY: 0=จันทร์ … 6=อาทิตย์
+    day        TEXT,               -- DATE / OFF: YYYY-MM-DD
+    start_min  INTEGER,            -- นาทีนับจากเที่ยงคืน
+    end_min    INTEGER,            -- มากกว่า start_min (ข้ามเที่ยงคืน = เกิน 1440)
+    created_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_game_av_user ON game_availability(user_id);
+
 CREATE INDEX IF NOT EXISTS idx_attendance_user ON attendance(user_id, clock_out);
 CREATE INDEX IF NOT EXISTS idx_attendance_in ON attendance(clock_in);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
