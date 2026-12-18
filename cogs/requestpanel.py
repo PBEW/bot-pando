@@ -8,7 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from core.coins import enabled as coin_enabled, label as coin_label, opt as coin_opt
-from core.embeds import COLOR_MAIN, panel_embed
+from core.embeds import COLOR_MAIN, menu_item, panel_embed
 from core.utils import is_admin, purge_old_panels
 from core.vip_logic import perks_lines
 from cogs.gamebooking import GAME_KEY, enabled as game_enabled
@@ -226,8 +226,14 @@ class RequestPanel(discord.ui.View):
         await cog.check_vip(interaction)
 
 
+def _section(info: str, items: list[tuple[str, str]]) -> str:
+    """หมวดที่มีข้อมูลสั้นๆ นำหน้า แล้วตามด้วยปุ่มแบบเดียวกับหมวดอื่น"""
+    body = "\n".join(menu_item(t, d) for t, d in items)
+    return f"{info}\n{body}" if info else body
+
+
 def request_panel_embed(cfg, guild: discord.Guild | None = None) -> discord.Embed:
-    """หน้าตาแผงลูกค้า — แบ่งเป็นหมวดตามแถวปุ่ม อ่านง่ายบนมือถือ"""
+    """หน้าตาแผงลูกค้า — 1 หมวดต่อ 1 แถวปุ่ม เรียงตรงกัน ทุกปุ่มเขียนแบบเดียวกัน (ชื่อปุ่มตัวหนา ┗ คำอธิบาย)"""
     sections: list = [
         ("🛎️ บริการลูกค้า", [
             ("💬 สอบถามเจ้าหน้าที่", "คุยกับแอดมินตัวต่อตัว · จองพนักงาน / สั่งบริการ"),
@@ -235,39 +241,33 @@ def request_panel_embed(cfg, guild: discord.Guild | None = None) -> discord.Embe
             ("👥 พนักงานวันนี้", "ใครเข้างาน และรับงานแบบไหนบ้าง"),
         ]),
         ("💜 สนับสนุนพนักงาน", [
-            ("💜 โดเนท", "ให้ร้าน · ทุกคนในร้าน · หรือพนักงานที่เข้างานอยู่ (ซื้อ Drink Friend ได้) รับ QR แล้วส่งสลิป"),
+            ("💜 โดเนท", "ให้ร้าน · ทุกคน · หรือพนักงานที่เข้างานอยู่ (ซื้อ Drink Friend ได้)"),
             ("🏆 Top Donate", "อันดับยอดโดเนทของเดือนนี้"),
         ]),
     ]
     if game_enabled(cfg):
         svc = cfg.service(GAME_KEY) or {}
         price = float((svc.get("pricing") or {}).get("normal", 0))
-        sections.append((
-            "🎮 เล่นเกมนอกเวลาร้าน",
-            f"จองพนักงานเล่นเกมด้วย **{price:,.0f} บาท/ชม.** เลือกพนักงาน · จำนวนชั่วโมง · วันเวลาเองได้\n"
-            "📅 **ใครว่างเล่นเกม** ดูเวลาว่างของพนักงาน 7 วันข้างหน้า\n"
-            "พนักงานกดรับแล้ว บอทส่ง QR ใน DM · เปลี่ยนใจยกเลิกได้จนกว่าจะชำระเงิน",
-        ))
+        sections.append((f"🎮 เล่นเกมนอกเวลาร้าน · {price:,.0f} บาท/ชม.", [
+            ("🎮 จองเล่นเกมนอกเวลา", "เลือกพนักงาน · ชั่วโมง · วันเวลา → พนักงานกดรับ → จ่ายผ่าน QR ใน DM"),
+            ("📅 ใครว่างเล่นเกม", "เวลาว่างของพนักงาน 7 วันข้างหน้า"),
+        ]))
     if coin_enabled(cfg):
-        sections.append((
-            coin_label(cfg),
-            f"ได้ **1 เหรียญทุก {coin_opt(cfg, 'baht_per_coin')} บาท** สะสมแลกรางวัล\n"
-            "┗ การ์ดแกล้ง 🃏 · ส่วนลด 💸 · สั่ง CEO 👑 · Host Night 🏰\n"
-            "🪙 เหรียญของฉัน · 🎁 แลกรางวัล · 🏅 อันดับนักสะสม",
-        ))
+        sections.append((f"{coin_label(cfg)} · 1 เหรียญทุก {coin_opt(cfg, 'baht_per_coin')} บาท", [
+            ("🪙 เหรียญของฉัน", "เหรียญคงเหลือ · รางวัลถัดไปที่ใกล้แลกได้"),
+            ("🎁 แลกรางวัล", "การ์ดแกล้ง 🃏 · ส่วนลด 💸 · สั่ง CEO 👑 · Host Night 🏰"),
+            ("🏅 อันดับนักสะสม", "ใครสะสมเหรียญมากที่สุด"),
+        ]))
     if cfg.vip_enabled:
         pkgs = cfg.vip_packages
-        name = (
-            "💎 Pandora VIP · " + " · ".join(f"{p.get('months', 1)} เดือน {float(p['price']):,.0f} บาท" for p in pkgs)
-            if pkgs else "💎 Pandora VIP"
+        name = "💎 Pandora VIP" + (
+            " · " + " · ".join(f"{p.get('months', 1)} เดือน {float(p['price']):,.0f} บาท" for p in pkgs) if pkgs else ""
         )
         perks = "\n".join(f"✦ {p}" for p in perks_lines(cfg, compact=True))
-        sections.append((
-            name,
-            (perks + "\n\n" if perks else "")
-            + "💎 **สมัคร / ต่ออายุ** · สมัครเองได้ ชำระผ่าน QR ใน DM\n"
-            "🔍 **ตรวจสอบสิทธิ์** · วันหมดอายุ & Free Date วันนี้",
-        ))
+        sections.append((name, _section(perks, [
+            ("💎 สมัคร VIP / ต่ออายุ", "สมัครเองได้ ชำระผ่าน QR ใน DM"),
+            ("🔍 ตรวจสอบสิทธิ์ VIP", "วันหมดอายุ & Free Date วันนี้"),
+        ])))
     sections.append(("💜 สำคัญ", COMFORT_NOTE))
     return panel_embed(
         f"✨ {cfg.shop_name}",
