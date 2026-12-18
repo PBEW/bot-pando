@@ -180,11 +180,13 @@ class AttendancePanel(discord.ui.View):
     def __init__(self) -> None:
         super().__init__(timeout=None)
 
+    # แถว 1: ลงเวลา
     @discord.ui.button(
         label="เข้างาน",
         emoji="🟢",
         style=discord.ButtonStyle.success,
         custom_id="olp:attendance:in",
+        row=0,
     )
     async def clock_in(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog = interaction.client.get_cog("AttendanceCog")
@@ -195,6 +197,7 @@ class AttendancePanel(discord.ui.View):
         emoji="↩️",
         style=discord.ButtonStyle.secondary,
         custom_id="olp:attendance:cancel",
+        row=0,
     )
     async def cancel_clock_in(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog = interaction.client.get_cog("AttendanceCog")
@@ -203,8 +206,9 @@ class AttendancePanel(discord.ui.View):
     @discord.ui.button(
         label="ชั่วโมงของฉัน",
         emoji="🕒",
-        style=discord.ButtonStyle.secondary,
+        style=discord.ButtonStyle.primary,
         custom_id="olp:attendance:hours",
+        row=0,
     )
     async def my_hours(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog = interaction.client.get_cog("AttendanceCog")
