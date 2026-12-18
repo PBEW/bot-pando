@@ -86,7 +86,17 @@ def menu_embed(cfg) -> discord.Embed:
     return embed
 
 
+async def _game_cog(interaction: discord.Interaction):
+    """GameBookingCog หรือ None (ตอบลูกค้าให้แล้ว) — กันปุ่มค้างจน Discord ขึ้น "didn't respond" ถ้าบอทไม่ได้โหลดระบบเกม"""
+    cog = interaction.client.get_cog("GameBookingCog")
+    if cog is None:
+        await interaction.response.send_message("ตอนนี้ร้านปิดรับจองเล่นเกมนอกเวลาชั่วคราวค่ะ", ephemeral=True)
+    return cog
+
+
 class RequestPanel(discord.ui.View):
+    """แผงลูกค้า 5 แถว: บริการ / สนับสนุน / เล่นเกม / เหรียญ / VIP — แถวที่ปิดใช้งานจะหายไปทั้งแถว"""
+
     def __init__(self, vip_enabled: bool = False, coins_enabled: bool = True, game_enabled: bool = True) -> None:
         super().__init__(timeout=None)
         if not game_enabled:
@@ -123,7 +133,7 @@ class RequestPanel(discord.ui.View):
     @discord.ui.button(
         label="พนักงานวันนี้",
         emoji="👥",
-        style=discord.ButtonStyle.success,
+        style=discord.ButtonStyle.secondary,
         custom_id="olp:request:staff_today",
         row=0,
     )
@@ -162,30 +172,34 @@ class RequestPanel(discord.ui.View):
         emoji="🎮",
         style=discord.ButtonStyle.primary,
         custom_id="olp:request:game",
-        row=1,
+        row=2,
     )
     async def game(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.client.get_cog("GameBookingCog").open_booking(interaction)
+        cog = await _game_cog(interaction)
+        if cog is not None:
+            await cog.open_booking(interaction)
 
     @discord.ui.button(
         label="ใครว่างเล่นเกม",
         emoji="📅",
         style=discord.ButtonStyle.secondary,
         custom_id="olp:request:game_free",
-        row=1,
+        row=2,
     )
     async def game_free(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.client.get_cog("GameBookingCog").show_availability(interaction)
+        cog = await _game_cog(interaction)
+        if cog is not None:
+            await cog.show_availability(interaction)
 
-    @discord.ui.button(label="เหรียญของฉัน", emoji="🪙", style=discord.ButtonStyle.primary, custom_id="olp:request:coins", row=2)
+    @discord.ui.button(label="เหรียญของฉัน", emoji="🪙", style=discord.ButtonStyle.primary, custom_id="olp:request:coins", row=3)
     async def coins_mine(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.client.get_cog("CoinsCog").my_coins(interaction)
 
-    @discord.ui.button(label="แลกรางวัล", emoji="🎁", style=discord.ButtonStyle.success, custom_id="olp:request:redeem", row=2)
+    @discord.ui.button(label="แลกรางวัล", emoji="🎁", style=discord.ButtonStyle.success, custom_id="olp:request:redeem", row=3)
     async def coins_redeem(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.client.get_cog("CoinsCog").open_redeem(interaction)
 
-    @discord.ui.button(label="อันดับนักสะสม", emoji="🏅", style=discord.ButtonStyle.secondary, custom_id="olp:request:coins_top", row=2)
+    @discord.ui.button(label="อันดับนักสะสม", emoji="🏅", style=discord.ButtonStyle.secondary, custom_id="olp:request:coins_top", row=3)
     async def coins_top(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.client.get_cog("CoinsCog").show_leaderboard(interaction)
 
@@ -194,7 +208,7 @@ class RequestPanel(discord.ui.View):
         emoji="💎",
         style=discord.ButtonStyle.success,
         custom_id="olp:request:vip",
-        row=3,
+        row=4,
     )
     async def vip(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog = interaction.client.get_cog("VipCog")
@@ -205,7 +219,7 @@ class RequestPanel(discord.ui.View):
         emoji="🔍",
         style=discord.ButtonStyle.secondary,
         custom_id="olp:request:vip_check",
-        row=3,
+        row=4,
     )
     async def vip_check(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog = interaction.client.get_cog("VipCog")

@@ -14,6 +14,9 @@ from core.utils import discord_ts, fmt_datetime, from_iso, is_admin, money, now_
 
 
 
+GAME_NOT_LOADED = "⚠️ ระบบจองเล่นเกมยังไม่พร้อมใช้งาน (บอทยังไม่ได้โหลดส่วนนี้) รบกวนแจ้งแอดมินนะคะ"
+
+
 async def period_start(bot, now_local: dt.datetime) -> dt.datetime:
     """จุดเริ่มรอบปัจจุบัน (นับการกดตัดรอบทันทีด้วย)"""
     sched = bot.get_cog("SchedulerCog")
@@ -22,6 +25,8 @@ async def period_start(bot, now_local: dt.datetime) -> dt.datetime:
     return await sched.current_period_start(now_local)
 
 class StaffPanel(discord.ui.View):
+    """แผงพนักงาน 3 แถว: ลงเวลา & ทีม / ข้อมูลของฉัน / ตั้งค่าของฉัน (custom_id เดิม แผงเก่ายังกดได้)"""
+
     def __init__(self) -> None:
         super().__init__(timeout=None)
 
@@ -29,7 +34,7 @@ class StaffPanel(discord.ui.View):
     def _attendance(interaction: discord.Interaction):
         return interaction.client.get_cog("AttendanceCog")
 
-    # แถว 1: ลงเวลา (ตรวจสิทธิ์พนักงานในแต่ละฟังก์ชันอยู่แล้ว)
+    # แถว 1: ลงเวลา & ทีม (ตรวจสิทธิ์พนักงานในแต่ละฟังก์ชันอยู่แล้ว)
     @discord.ui.button(label="เข้างาน", emoji="🟢", style=discord.ButtonStyle.success, custom_id="olp:staff:in", row=0)
     async def clock_in(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._attendance(interaction).clock_in(interaction)
@@ -38,9 +43,12 @@ class StaffPanel(discord.ui.View):
     async def cancel_clock_in(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._attendance(interaction).cancel_clock_in(interaction)
 
-    @discord.ui.button(label="เวลาว่างเล่นเกม", emoji="🎮", style=discord.ButtonStyle.primary, custom_id="olp:staff:game", row=0)
-    async def game_schedule(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.client.get_cog("GameBookingCog").open_staff_schedule(interaction)
+    @discord.ui.button(label="มาทำงานวันนี้", emoji="👥", style=discord.ButtonStyle.secondary, custom_id="olp:staff:on_duty", row=0)
+    async def on_duty(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cog = self._attendance(interaction)
+        if await cog._deny_if_not_staff(interaction):
+            return
+        await interaction.response.send_message(embed=await cog.today_embed(), ephemeral=True)
 
     # แถว 2: ข้อมูลของฉัน
     @discord.ui.button(label="ชั่วโมงของฉัน", emoji="🕒", style=discord.ButtonStyle.primary, custom_id="olp:staff:hours", row=1)
@@ -57,18 +65,20 @@ class StaffPanel(discord.ui.View):
         cog: StaffPanelCog = interaction.client.get_cog("StaffPanelCog")  # type: ignore[assignment]
         await cog.send_my_jobs(interaction)
 
-    # แถว 3: ทีม
-    @discord.ui.button(label="มาทำงานวันนี้", emoji="👥", style=discord.ButtonStyle.secondary, custom_id="olp:staff:on_duty", row=2)
-    async def on_duty(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        cog = self._attendance(interaction)
-        if await cog._deny_if_not_staff(interaction):
-            return
-        await interaction.response.send_message(embed=await cog.today_embed(), ephemeral=True)
-
+    # แถว 3: ตั้งค่าของฉัน
     @discord.ui.button(label="บัญชีรับเงิน", emoji="💳", style=discord.ButtonStyle.secondary, custom_id="olp:staff:payout", row=2)
     async def payout(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog: StaffPanelCog = interaction.client.get_cog("StaffPanelCog")  # type: ignore[assignment]
         await cog.open_payout(interaction)
+
+    @discord.ui.button(label="เวลาว่างเล่นเกม", emoji="🎮", style=discord.ButtonStyle.secondary, custom_id="olp:staff:game", row=2)
+    async def game_schedule(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cog = interaction.client.get_cog("GameBookingCog")
+        if cog is None:
+            # บอทไม่ได้โหลด cogs.gamebooking (เช่นลืมอัป bot.py) — ตอบให้รู้แทนการค้างจน Discord ขึ้น "didn't respond"
+            await interaction.response.send_message(GAME_NOT_LOADED, ephemeral=True)
+            return
+        await cog.open_staff_schedule(interaction)
 
 
 class PayoutModal(discord.ui.Modal, title="บัญชีรับเงินของฉัน"):
@@ -224,19 +234,19 @@ class StaffPanelCog(commands.Cog):
             "🧑‍💼 Pandora · เมนูพนักงาน",
             "กดปุ่มได้เลย ผลลัพธ์จะเห็นเฉพาะคุณ",
             [
-                ("🕒 ลงเวลา", [
+                ("🕒 ลงเวลา & ทีม", [
                     ("🟢 เข้างาน", "เลือกงานที่รับวันนี้ แล้วรับ Role On Duty"),
                     ("↩️ ยกเลิกเข้างาน", "กดผิด กดยกเลิกได้ (ไม่นับชั่วโมง)"),
-                    ("🎮 เวลาว่างเล่นเกม", "ลงเวลาว่างรับเล่นเกมนอกเวลาร้าน · ประจำทุกสัปดาห์ / เฉพาะวัน / วันไม่ว่าง"),
+                    ("👥 มาทำงานวันนี้", "ใครเข้างานบ้างวันนี้"),
                 ]),
-                ("👤 ของฉัน", [
+                ("👤 ข้อมูลของฉัน", [
                     ("🕒 ชั่วโมงของฉัน", "ชั่วโมงสะสมรอบนี้"),
                     ("💰 รายได้รอบนี้", "ส่วนแบ่งที่จะได้รับในรอบนี้"),
                     ("📋 งานของฉัน", "บิลที่ยังไม่จบเวลา"),
                 ]),
-                ("👥 ทีม", [
-                    ("👥 มาทำงานวันนี้", "ใครเข้างานบ้างวันนี้"),
+                ("⚙️ ตั้งค่าของฉัน", [
                     ("💳 บัญชีรับเงิน", "ใส่บัญชีไว้ให้แอดมินโอนส่วนแบ่ง"),
+                    ("🎮 เวลาว่างเล่นเกม", "ลงเวลาว่างรับเล่นเกมนอกเวลาร้าน · ประจำทุกสัปดาห์ / เฉพาะวัน / วันไม่ว่าง"),
                 ]),
             ],
             footer=f"ไม่ต้องกดออกงาน บอทตัดยอดให้อัตโนมัติทุก {cutoff}",

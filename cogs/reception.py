@@ -877,11 +877,13 @@ class ReceptionPanel(discord.ui.View):
     def __init__(self) -> None:
         super().__init__(timeout=None)
 
+    # แถว 1: เปิดบิล
     @discord.ui.button(
         label="เปิดบิลใหม่",
         emoji="🧾",
         style=discord.ButtonStyle.primary,
         custom_id="olp:panel:open_bill",
+        row=0,
     )
     async def open_bill(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
@@ -890,44 +892,20 @@ class ReceptionPanel(discord.ui.View):
     @discord.ui.button(
         label="ต่อเวลา / เพิ่มรอบ",
         emoji="⏱️",
-        style=discord.ButtonStyle.secondary,
+        style=discord.ButtonStyle.primary,
         custom_id="olp:panel:extend",
+        row=0,
     )
     async def extend(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
         await cog.open_extend_panel(interaction)
 
     @discord.ui.button(
-        label="งานที่กำลังดำเนินอยู่",
-        emoji="📋",
-        style=discord.ButtonStyle.secondary,
-        custom_id="olp:panel:active",
-    )
-    async def active(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
-        await cog.show_active_jobs(interaction)
-
-    @discord.ui.button(
-        label="มาทำงานวันนี้",
-        emoji="🟢",
-        style=discord.ButtonStyle.secondary,
-        custom_id="olp:panel:staff_today",
-    )
-    async def staff_today(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
-        if not cog._reception_guard(interaction):
-            await interaction.response.send_message(NOT_RECEPTION, ephemeral=True)
-            return
-        # มุมมองเดียวกับเมนูแอดมิน: รวมงานที่รับ และรายชื่อคนที่พนักงานไม่รับ (ใช้ตอนเลือกพนักงานเปิดบิล)
-        attendance = interaction.client.get_cog("AttendanceCog")
-        await interaction.response.send_message(embed=await attendance.today_embed(private=True), ephemeral=True)
-
-    @discord.ui.button(
         label="คีย์บิลย้อนหลัง",
         emoji="🕘",
         style=discord.ButtonStyle.secondary,
         custom_id="olp:panel:backfill",
-        row=2,
+        row=0,
     )
     async def backfill(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
@@ -939,10 +917,11 @@ class ReceptionPanel(discord.ui.View):
         wizard = OpenBillWizard(cog, interaction.user, today, backfill=True)
         await interaction.response.send_message(embed=await wizard.summary_embed(), view=wizard, ephemeral=True)
 
+    # แถว 2: จัดการบิลตามเลขที่
     @discord.ui.button(
         label="ดูบิล",
         emoji="🔍",
-        style=discord.ButtonStyle.primary,
+        style=discord.ButtonStyle.secondary,
         custom_id="olp:panel:bill_info",
         row=1,
     )
@@ -980,6 +959,34 @@ class ReceptionPanel(discord.ui.View):
             await interaction.response.send_message(NOT_RECEPTION, ephemeral=True)
             return
         await interaction.response.send_modal(BillActionModal("cancel"))
+
+    # แถว 3: ภาพรวมวันนี้
+    @discord.ui.button(
+        label="งานที่กำลังดำเนินอยู่",
+        emoji="📋",
+        style=discord.ButtonStyle.secondary,
+        custom_id="olp:panel:active",
+        row=2,
+    )
+    async def active(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
+        await cog.show_active_jobs(interaction)
+
+    @discord.ui.button(
+        label="มาทำงานวันนี้",
+        emoji="🟢",
+        style=discord.ButtonStyle.secondary,
+        custom_id="olp:panel:staff_today",
+        row=2,
+    )
+    async def staff_today(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cog: ReceptionCog = interaction.client.get_cog("ReceptionCog")  # type: ignore[assignment]
+        if not cog._reception_guard(interaction):
+            await interaction.response.send_message(NOT_RECEPTION, ephemeral=True)
+            return
+        # มุมมองเดียวกับเมนูแอดมิน: รวมงานที่รับ และรายชื่อคนที่พนักงานไม่รับ (ใช้ตอนเลือกพนักงานเปิดบิล)
+        attendance = interaction.client.get_cog("AttendanceCog")
+        await interaction.response.send_message(embed=await attendance.today_embed(private=True), ephemeral=True)
 
 
 class BillActionModal(discord.ui.Modal):
@@ -1551,17 +1558,19 @@ class ReceptionCog(commands.Cog):
             "🎛️ Reception · แผงรีเซปชั่น",
             f"แผงควบคุมสำหรับแอดมิน / พนักงานต้อนรับ · {self.cfg.shop_name}",
             [
-                ("🧾 จัดการบิล", [
+                ("🧾 เปิดบิล", [
                     ("🧾 เปิดบิลใหม่", "เลือกลูกค้า · พนักงาน · บริการ · ห้อง คิดราคาให้อัตโนมัติ"),
                     ("⏱️ ต่อเวลา / เพิ่มรอบ", "ต่อ Short Date หรือเพิ่มรอบห้อง (+Erotic ได้) ขยายเวลาจบของบิลเดิม"),
-                    ("📋 งานที่กำลังดำเนินอยู่", "ดูงานที่ยังไม่จบเวลา"),
-                    ("🔍 ดูบิล", "ใส่เลขที่บิลดูรายละเอียด · เว้นว่าง = บิลล่าสุด 10 ใบ"),
                     ("🕘 คีย์บิลย้อนหลัง", "บอทล้ม/ลืมคีย์ · บันทึกเป็นจ่ายแล้วทันที ลงชีตตามวันที่จริง"),
-                    ("🟢 มาทำงานวันนี้", "ใครเข้างาน รับงานแบบไหน และไม่รับใคร (เหมือนเมนูแอดมิน)"),
                 ]),
-                ("💳 การชำระเงิน", [
-                    ("✅ ยืนยันชำระเงิน", "ใส่เลขบิล ลูกค้าจ่ายแล้วแต่ไม่ได้ส่งสลิปผ่านบอท (เหมือน /bill paid)"),
-                    ("❌ ยกเลิกบิล", "ใส่เลขบิล + เหตุผล แจ้งลูกค้า/พนักงานให้อัตโนมัติ (เหมือน /bill cancel)"),
+                ("💳 จัดการบิล (ใส่เลขบิล)", [
+                    ("🔍 ดูบิล", "ดูรายละเอียด · เว้นว่าง = บิลล่าสุด 10 ใบ"),
+                    ("✅ ยืนยันชำระเงิน", "ลูกค้าจ่ายแล้วแต่ไม่ได้ส่งสลิปผ่านบอท (เหมือน /bill paid)"),
+                    ("❌ ยกเลิกบิล", "ใส่เหตุผล แจ้งลูกค้า/พนักงานให้อัตโนมัติ (เหมือน /bill cancel)"),
+                ]),
+                ("👀 ภาพรวมวันนี้", [
+                    ("📋 งานที่กำลังดำเนินอยู่", "ดูงานที่ยังไม่จบเวลา"),
+                    ("🟢 มาทำงานวันนี้", "ใครเข้างาน รับงานแบบไหน และไม่รับใคร (เหมือนเมนูแอดมิน)"),
                 ]),
                 ("💡 ควรรู้", "\n".join(tips)),
             ],

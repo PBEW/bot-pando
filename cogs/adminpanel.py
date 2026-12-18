@@ -393,19 +393,18 @@ class AdminPanel(discord.ui.View):
         embed = await interaction.client.get_cog("SchedulerCog").current_summary()
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="ชั่วโมงงาน", emoji="🕒", style=discord.ButtonStyle.primary, custom_id="olp:admin:hours", row=0)
+    @discord.ui.button(label="ชั่วโมงงาน", emoji="🕒", style=discord.ButtonStyle.secondary, custom_id="olp:admin:hours", row=0)
     async def hours(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         embed = await interaction.client.get_cog("AttendanceCog").current_hours_embed()
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="มาทำงานวันนี้", emoji="🟢", style=discord.ButtonStyle.primary, custom_id="olp:admin:on_duty", row=0)
+    @discord.ui.button(label="มาทำงานวันนี้", emoji="🟢", style=discord.ButtonStyle.secondary, custom_id="olp:admin:on_duty", row=0)
     async def on_duty(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         embed = await interaction.client.get_cog("AttendanceCog").today_embed(private=True)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    # แถว 2: จัดการ
-    @discord.ui.button(label="Top Donate", emoji="🏆", style=discord.ButtonStyle.success, custom_id="olp:admin:top_donate", row=1)
+    @discord.ui.button(label="Top Donate", emoji="🏆", style=discord.ButtonStyle.secondary, custom_id="olp:admin:top_donate", row=0)
     async def top_donate(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         cfg = interaction.client.cfg
         now_local = dt.datetime.now(cfg.tz)
@@ -415,9 +414,13 @@ class AdminPanel(discord.ui.View):
         )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="ตั้งค่าร้าน", emoji="⚙️", style=discord.ButtonStyle.primary, custom_id="olp:admin:settings", row=1)
-    async def settings(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.client.get_cog("SettingsCog").open_settings(interaction)
+    # แถว 2: จัดการ
+    @discord.ui.button(label="เบิกเงิน", emoji="💸", style=discord.ButtonStyle.success, custom_id="olp:admin:withdraw", row=1)
+    async def withdraw(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.followup.send(
+            embed=await withdraw_embed(interaction.client), view=WithdrawView(), ephemeral=True
+        )
 
     @discord.ui.button(label="แก้เวลาเข้างาน", emoji="✏️", style=discord.ButtonStyle.success, custom_id="olp:admin:fix", row=1)
     async def fix(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -435,23 +438,26 @@ class AdminPanel(discord.ui.View):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="ตัดรอบทันที", emoji="✂️", style=discord.ButtonStyle.danger, custom_id="olp:admin:cutoff", row=1)
-    async def cutoff(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_message(
-            embed=dm_embed(
-                "✂️ ยืนยันตัดรอบ?",
-                [
-                    ("📊", "สรุปยอด", "ตั้งแต่ตัดครั้งล่าสุด → ตอนนี้ ส่งเข้าห้องแอดมิน"),
-                    ("🔄", "เริ่มนับใหม่", "จากตอนนี้ (สรุปอัตโนมัติรอบถัดไปไม่นับซ้ำ)"),
-                ],
-                note="⚠️ ย้อนกลับไม่ได้",
-                color=COLOR_DANGER,
-            ),
-            view=CutoffConfirmView(),
-            ephemeral=True,
-        )
+    @discord.ui.button(label="มอบ VIP", emoji="💎", style=discord.ButtonStyle.success, custom_id="olp:admin:vip_grant", row=1)
+    async def vip_grant(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cfg = interaction.client.cfg
+        if not cfg.vip_enabled:
+            await interaction.response.send_message(
+                "ระบบ VIP ยังปิดอยู่ค่ะ เปิดที่ ⚙️ ตั้งค่าร้าน → 💎 VIP ก่อน", ephemeral=True
+            )
+            return
+        view = VipGrantView(cfg)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
 
-    # แถว 3: ระบบ
+    @discord.ui.button(label="เหรียญ Pandora", emoji="🪙", style=discord.ButtonStyle.success, custom_id="olp:admin:coins", row=1)
+    async def coins(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.client.get_cog("CoinsCog").open_admin_menu(interaction)
+
+    # แถว 3: ตั้งค่า & ระบบ
+    @discord.ui.button(label="ตั้งค่าร้าน", emoji="⚙️", style=discord.ButtonStyle.primary, custom_id="olp:admin:settings", row=2)
+    async def settings(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.client.get_cog("SettingsCog").open_settings(interaction)
+
     @discord.ui.button(label="สถานะระบบ", emoji="🩺", style=discord.ButtonStyle.secondary, custom_id="olp:admin:health", row=2)
     async def health(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         embed = await interaction.client.get_cog("AdminCog").health_embed()
@@ -468,32 +474,27 @@ class AdminPanel(discord.ui.View):
             embed=discord.Embed(description="โหลด config ใหม่เรียบร้อยค่ะ", color=COLOR_OK), ephemeral=True
         )
 
-    @discord.ui.button(label="เหรียญ Pandora", emoji="🪙", style=discord.ButtonStyle.primary, custom_id="olp:admin:coins", row=1)
-    async def coins(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.client.get_cog("CoinsCog").open_admin_menu(interaction)
-
-    @discord.ui.button(label="มอบ VIP", emoji="💎", style=discord.ButtonStyle.primary, custom_id="olp:admin:vip_grant", row=2)
-    async def vip_grant(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        cfg = interaction.client.cfg
-        if not cfg.vip_enabled:
-            await interaction.response.send_message(
-                "ระบบ VIP ยังปิดอยู่ค่ะ เปิดที่ ⚙️ ตั้งค่าร้าน → 💎 VIP ก่อน", ephemeral=True
-            )
-            return
-        view = VipGrantView(cfg)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
-
-    @discord.ui.button(label="เบิกเงิน", emoji="💸", style=discord.ButtonStyle.success, custom_id="olp:admin:withdraw", row=2)
-    async def withdraw(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        await interaction.followup.send(
-            embed=await withdraw_embed(interaction.client), view=WithdrawView(), ephemeral=True
-        )
-
     @discord.ui.button(label="คำสั่งทั้งหมด", emoji="📖", style=discord.ButtonStyle.secondary, custom_id="olp:admin:help", row=2)
     async def help(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_message(
             embed=discord.Embed(title="📖 คำสั่งทั้งหมด", description=HELP_TEXT, color=COLOR_MAIN), ephemeral=True
+        )
+
+    # แถว 4: ย้อนกลับไม่ได้ (แยกแถวกันกดพลาด)
+    @discord.ui.button(label="ตัดรอบทันที", emoji="✂️", style=discord.ButtonStyle.danger, custom_id="olp:admin:cutoff", row=3)
+    async def cutoff(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_message(
+            embed=dm_embed(
+                "✂️ ยืนยันตัดรอบ?",
+                [
+                    ("📊", "สรุปยอด", "ตั้งแต่ตัดครั้งล่าสุด → ตอนนี้ ส่งเข้าห้องแอดมิน"),
+                    ("🔄", "เริ่มนับใหม่", "จากตอนนี้ (สรุปอัตโนมัติรอบถัดไปไม่นับซ้ำ)"),
+                ],
+                note="⚠️ ย้อนกลับไม่ได้",
+                color=COLOR_DANGER,
+            ),
+            view=CutoffConfirmView(),
+            ephemeral=True,
         )
 
 
@@ -519,20 +520,22 @@ class AdminPanelCog(commands.Cog):
                     ("📊 สรุปยอดรอบนี้", "รายรับ · ส่วนแบ่งพนักงาน · ยอดโอนรายคน"),
                     ("🕒 ชั่วโมงงาน", "ชั่วโมงทำงานของพนักงานรอบนี้"),
                     ("🟢 มาทำงานวันนี้", "ใครเข้างาน รับงานแบบไหน / ไม่รับใคร"),
+                    ("🏆 Top Donate", "อันดับและประกาศผลประจำเดือน"),
                 ]),
                 ("🧰 จัดการ", [
-                    ("🏆 Top Donate", "อันดับและประกาศผลประจำเดือน"),
-                    ("⚙️ ตั้งค่าร้าน", "ห้อง · บริการ & ราคา · ส่วนแบ่ง · ชำระเงิน · VIP"),
-                    ("🪙 เหรียญ Pandora", "ดู/ปรับเหรียญ · คูปอง · อีเวนต์ · รางวัล"),
-                    ("✏️ แก้เวลาเข้างาน", "แก้กะล่าสุด หรือเพิ่มกะที่ลืมกด"),
-                    ("✂️ ตัดรอบทันที", "สรุปยอดตั้งแต่ตัดครั้งล่าสุดถึงตอนนี้"),
-                    ("💎 มอบ VIP", "ให้ VIP สมาชิก 1 วัน ถึง 6 เดือน (ต่อจากวันหมดอายุเดิมได้)"),
                     ("💸 เบิกเงิน", "บันทึกเงินร้านที่เบิกไปใช้ · หักจากรายได้ร้านในสรุปรอบ · ลงชีต"),
+                    ("✏️ แก้เวลาเข้างาน", "แก้กะล่าสุด หรือเพิ่มกะที่ลืมกด"),
+                    ("💎 มอบ VIP", "ให้ VIP สมาชิก 1 วัน ถึง 6 เดือน (ต่อจากวันหมดอายุเดิมได้)"),
+                    ("🪙 เหรียญ Pandora", "ดู/ปรับเหรียญ · คูปอง · อีเวนต์ · รางวัล"),
                 ]),
-                ("🩺 ระบบ", [
+                ("⚙️ ตั้งค่า & ระบบ", [
+                    ("⚙️ ตั้งค่าร้าน", "ห้อง · บริการ & ราคา · ส่วนแบ่ง · ชำระเงิน · VIP · เล่นเกม"),
                     ("🩺 สถานะระบบ", "ห้อง · Role · Google Sheets · งานค้าง"),
                     ("🔄 โหลด config ใหม่", "ใช้ค่าใน config.json ล่าสุดทันที"),
                     ("📖 คำสั่งทั้งหมด", "รายการ slash command ของบอท"),
+                ]),
+                ("⚠️ ย้อนกลับไม่ได้", [
+                    ("✂️ ตัดรอบทันที", "สรุปยอดตั้งแต่ตัดครั้งล่าสุดถึงตอนนี้ (ปกติบอทตัดให้เองทุกวัน)"),
                 ]),
             ],
             footer="ควรโพสต์ในห้องที่เห็นเฉพาะแอดมิน (คนอื่นกดก็ใช้ไม่ได้)",
