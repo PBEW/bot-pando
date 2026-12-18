@@ -136,6 +136,9 @@ async def quote_services(
         if key in seen:
             if not svc.get("per_unit"):
                 continue
+            if svc.get("time_per_unit"):
+                # บริการคิดเวลาต่อหน่วย (เช่น เล่นเกมนอกเวลา 3 ชม.) — เวลาเพิ่มตามจำนวนหน่วย
+                duration += int(svc.get("duration_minutes", 60))
         else:
             seen.add(key)
             duration += int(svc.get("duration_minutes", 60))
@@ -242,7 +245,13 @@ def _fixed_percent(cfg: Config, key: str) -> float | None:
     if key.endswith(CUSTOMER_SUFFIX):
         svc = cfg.service(key[: -len(CUSTOMER_SUFFIX)]) or {}
         return float(svc.get("extra_customer_percent", 100))
-    value = (cfg.service(key) or {}).get("staff_percent")
+    svc = cfg.service(key) or {}
+    cut = svc.get("shop_cut")
+    price = float((svc.get("pricing") or {}).get("normal", 0) or 0)
+    if cut is not None and price > 0:
+        # ร้านหักเป็นจำนวนเงินคงที่ต่อหน่วย (เช่น 99 บาท หักเข้าร้าน 10 → พนักงานได้ 89)
+        return max(price - float(cut), 0.0) / price * 100.0
+    value = svc.get("staff_percent")
     return float(value) if value is not None else None
 
 

@@ -148,6 +148,7 @@ class SettingsHome(AdminView):
                     (f"💎 VIP · {'🟢 เปิด' if cfg.vip_enabled else '⚪ ปิด'}", "ราคา/อายุแพ็กเกจ · Role · สิทธิ์"),
                     (f"🔑 Role รีเซปชั่น · {len(cfg.reception_role_ids)} Role", "ใช้แผง /panel reception ได้โดยไม่ต้องเป็นแอดมิน"),
                 ]),
+                ("🎮 จองนอกเวลา", [(_game_summary(cfg), "ราคา/ชม. · หักเข้าร้าน · สูงสุดกี่ชม. · ล่วงหน้ากี่วัน · ช่วงห้ามจอง")]),
             ],
             footer="ทุกการแก้ไขแจ้งเข้าห้องแอดมิน · เพิ่ม/ลบบริการแล้ว เมนูเปิดบิลอัปเดตเองตอนกดครั้งถัดไป",
         )
@@ -162,6 +163,7 @@ class SettingsHome(AdminView):
             discord.SelectOption(label="อื่นๆ", value="other", emoji="🔧"),
             discord.SelectOption(label="VIP", value="vip", emoji="💎"),
             discord.SelectOption(label="Role รีเซปชั่น", value="reception", emoji="🔑"),
+            discord.SelectOption(label="จองเล่นเกมนอกเวลา", value="game", emoji="🎮"),
             discord.SelectOption(label="ระบบบอท (ห้อง · Role · เวลา · ตัดรอบ · Sheets)", value="bot", emoji="🧭"),
         ],
     )
@@ -191,8 +193,90 @@ class SettingsHome(AdminView):
             await interaction.response.edit_message(embed=view.embed(), view=view)
         elif choice == "payment":
             await interaction.response.send_modal(PaymentModal(cfg))
+        elif choice == "game":
+            from cogs.gamebooking import ensure_game_defaults
+
+            ensure_game_defaults(cfg)
+            await interaction.response.send_modal(GameSettingsModal(cfg))
         else:
             await interaction.response.send_modal(OtherModal(cfg))
+
+
+# ======================================================================= เกมนอกเวลา
+def _game_summary(cfg) -> str:
+    from cogs.gamebooking import GAME_KEY, enabled, opt
+
+    svc = cfg.service(GAME_KEY)
+    if svc is None:
+        return "🎮 จองเล่นเกมนอกเวลา · ⚪ ยังไม่ได้ตั้ง"
+    price = float((svc.get("pricing") or {}).get("normal", 0))
+    state = "🟢 เปิด" if enabled(cfg) else "⚪ ปิด"
+    blocked = str(opt(cfg, "blocked")).strip()
+    when = f"ห้ามจอง {blocked}" if blocked else "จองได้ทุกเวลา"
+    return f"🎮 จองเล่นเกมนอกเวลา · {state} · {price:,.0f}/ชม. (ร้าน {float(svc.get('shop_cut', 0)):,.0f}) · {when}"
+
+
+class GameSettingsModal(discord.ui.Modal, title="🎮 จองเล่นเกมนอกเวลา"):
+    def __init__(self, cfg) -> None:
+        super().__init__()
+        from cogs.gamebooking import GAME_KEY, opt
+
+        svc = cfg.service(GAME_KEY) or {}
+        self.on = discord.ui.TextInput(
+            label="เปิดรับจอง (ใช่ / ไม่)", default="ใช่" if opt(cfg, "enabled") else "ไม่", max_length=5
+        )
+        self.price = discord.ui.TextInput(
+            label="ราคาต่อชั่วโมง (บาท)", default=f"{float((svc.get('pricing') or {}).get('normal', 99)):g}", max_length=7
+        )
+        self.cut = discord.ui.TextInput(
+            label="หักเข้าร้านต่อชั่วโมง (บาท)", default=f"{float(svc.get('shop_cut', 10)):g}", max_length=7
+        )
+        self.limits = discord.ui.TextInput(
+            label="ชม.สูงสุดต่อครั้ง / จองล่วงหน้ากี่วัน (4/7)",
+            default=f"{opt(cfg, 'max_hours')}/{opt(cfg, 'max_days_ahead')}",
+            max_length=7,
+        )
+        self.blocked = discord.ui.TextInput(
+            label="ช่วงห้ามจอง เช่น 21:00-01:00 (ว่าง = ทุกเวลา)",
+            default=str(opt(cfg, "blocked") or ""),
+            required=False,
+            max_length=11,
+        )
+        for item in (self.on, self.price, self.cut, self.limits, self.blocked):
+            self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        from cogs.gamebooking import GAME_KEY, parse_window
+
+        cfg = interaction.client.cfg
+        on_text = self.on.value.strip().lower()
+        if on_text not in ("ใช่", "ไม่", "yes", "no", "on", "off", "1", "0"):
+            await interaction.response.send_message("⚠️ ช่องเปิดรับจอง ให้ตอบ **ใช่** หรือ **ไม่** ค่ะ", ephemeral=True)
+            return
+        try:
+            price = _num(self.price.value, lo=1, hi=100_000, name="ราคาต่อชั่วโมง")
+            cut = _num(self.cut.value, lo=0, hi=price, name="หักเข้าร้าน")
+            hours_text, _, days_text = self.limits.value.replace(" ", "").partition("/")
+            max_hours = int(_num(hours_text, lo=1, hi=24, name="จองสูงสุดกี่ชม."))
+            max_days = int(_num(days_text or "7", lo=0, hi=60, name="ล่วงหน้ากี่วัน"))
+            parse_window(self.blocked.value)
+        except ValueError as exc:
+            await interaction.response.send_message(f"⚠️ {exc}", ephemeral=True)
+            return
+        svc = cfg.service(GAME_KEY)
+        svc.setdefault("pricing", {})["normal"] = price
+        svc["shop_cut"] = cut
+        svc.pop("staff_percent", None)  # ใช้ shop_cut แทน % (99 หัก 10 = พนักงานได้ 89 พอดี)
+        booking = cfg.data.setdefault("game_booking", {})
+        booking.update(
+            enabled=on_text in ("ใช่", "yes", "on", "1"),
+            max_hours=max_hours,
+            max_days_ahead=max_days,
+            blocked=self.blocked.value.strip(),
+        )
+        _save(interaction)
+        await log_change(interaction.client, interaction.user, f"ตั้งค่าจองเล่นเกม: {_game_summary(cfg)}")
+        await interaction.response.edit_message(embed=SettingsHome.embed(cfg), view=SettingsHome())
 
 
 # ======================================================================= ห้อง

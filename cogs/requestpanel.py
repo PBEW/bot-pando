@@ -11,6 +11,7 @@ from core.coins import enabled as coin_enabled, label as coin_label, opt as coin
 from core.embeds import COLOR_MAIN, panel_embed
 from core.utils import is_admin, purge_old_panels
 from core.vip_logic import perks_lines
+from cogs.gamebooking import GAME_KEY, enabled as game_enabled
 
 
 COMFORT_NOTE = (
@@ -86,8 +87,10 @@ def menu_embed(cfg) -> discord.Embed:
 
 
 class RequestPanel(discord.ui.View):
-    def __init__(self, vip_enabled: bool = False, coins_enabled: bool = True) -> None:
+    def __init__(self, vip_enabled: bool = False, coins_enabled: bool = True, game_enabled: bool = True) -> None:
         super().__init__(timeout=None)
+        if not game_enabled:
+            self.remove_item(self.game)
         if not coins_enabled:
             for item in (self.coins_mine, self.coins_redeem, self.coins_top):
                 self.remove_item(item)
@@ -153,6 +156,16 @@ class RequestPanel(discord.ui.View):
         embed = await scheduler.donate_embed(now_local.year, now_local.month, final=False)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    @discord.ui.button(
+        label="จองเล่นเกมนอกเวลา",
+        emoji="🎮",
+        style=discord.ButtonStyle.primary,
+        custom_id="olp:request:game",
+        row=1,
+    )
+    async def game(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.client.get_cog("GameBookingCog").open_booking(interaction)
+
     @discord.ui.button(label="เหรียญของฉัน", emoji="🪙", style=discord.ButtonStyle.primary, custom_id="olp:request:coins", row=2)
     async def coins_mine(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.client.get_cog("CoinsCog").my_coins(interaction)
@@ -201,6 +214,14 @@ def request_panel_embed(cfg, guild: discord.Guild | None = None) -> discord.Embe
             ("🏆 Top Donate", "อันดับยอดโดเนทของเดือนนี้"),
         ]),
     ]
+    if game_enabled(cfg):
+        svc = cfg.service(GAME_KEY) or {}
+        price = float((svc.get("pricing") or {}).get("normal", 0))
+        sections.append((
+            "🎮 เล่นเกมนอกเวลาร้าน",
+            f"จองพนักงานเล่นเกมด้วย **{price:,.0f} บาท/ชม.** เลือกพนักงาน · จำนวนชั่วโมง · วันเวลาเองได้\n"
+            "พนักงานกดรับแล้ว บอทส่ง QR ใน DM · เปลี่ยนใจยกเลิกได้จนกว่าจะชำระเงิน",
+        ))
     if coin_enabled(cfg):
         sections.append((
             coin_label(cfg),
@@ -246,7 +267,9 @@ class RequestPanelCog(commands.Cog):
         removed = await purge_old_panels(interaction.channel, self.bot.user.id, "olp:request:")
 
         embed = request_panel_embed(self.cfg, interaction.guild)
-        await interaction.channel.send(embed=embed, view=RequestPanel(self.cfg.vip_enabled, coin_enabled(self.cfg)))
+        await interaction.channel.send(
+            embed=embed, view=RequestPanel(self.cfg.vip_enabled, coin_enabled(self.cfg), game_enabled(self.cfg))
+        )
 
         note = f" (ลบแผงเก่าออก {removed} อัน)" if removed else ""
         await interaction.followup.send(f"โพสต์ Request Panel แล้วค่ะ{note}", ephemeral=True)
@@ -259,5 +282,5 @@ class RequestPanelCog(commands.Cog):
 async def setup(bot: commands.Bot) -> None:
     # ลงทะเบียนปุ่มเหรียญ/VIP เสมอ — เปิด/ปิดระบบระหว่างบอทรันอยู่ ปุ่มในแผงที่โพสต์ใหม่ก็ยังกดได้
     # (ตอนระบบปิด ปุ่มจะตอบว่าปิดใช้งานเอง)
-    bot.add_view(RequestPanel(vip_enabled=True, coins_enabled=True))
+    bot.add_view(RequestPanel(vip_enabled=True, coins_enabled=True, game_enabled=True))
     await bot.add_cog(RequestPanelCog(bot))
