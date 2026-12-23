@@ -1,17 +1,24 @@
 """เมนูพนักงาน: แผงปุ่มค้างในห้อง รวมเข้างาน ชั่วโมง รายได้ และงานของฉันไว้ที่เดียว"""
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+import logging
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from core.cycle import cycle_start_local
+from core.cycle import cycle_start_local, sheet_titles
 from core.embeds import COLOR_MAIN, COLOR_OK, STATUS_LABEL, panel_embed, rows_text
 from core.pricing import job_staff_ids, job_staff_split
+from core.staffpick import has_staff_role
 from core.utils import discord_ts, fmt_datetime, from_iso, is_admin, money, now_utc, purge_old_panels, to_iso
 
+log = logging.getLogger("olp.staffpanel")
+
+# รอสักครู่ก่อนอัปเดตชื่อในชีต — คนเปลี่ยนชื่อหลายรอบติดกันจะเขียนชีตครั้งเดียว (ประหยัดโควตา Google API)
+NAME_SYNC_DELAY = 15
 
 
 GAME_NOT_LOADED = "⚠️ ระบบจองเล่นเกมยังไม่พร้อมใช้งาน (บอทยังไม่ได้โหลดส่วนนี้) รบกวนแจ้งแอดมินนะคะ"
@@ -113,6 +120,64 @@ class StaffPanelCog(commands.Cog):
         self.bot = bot
         self.cfg = bot.cfg
         self.db = bot.db
+        self._pending_names: dict[str, str] = {}
+        self._name_task: asyncio.Task | None = None
+        self._startup_task: asyncio.Task | None = None
+
+    async def cog_load(self) -> None:
+        self._startup_task = asyncio.create_task(self._sync_names_on_start())
+
+    async def cog_unload(self) -> None:
+        for task in (self._startup_task, self._name_task):
+            if task is not None:
+                task.cancel()
+
+    # ------------------------------------------- ชื่อพนักงานใน Google Sheets
+    async def sync_all_names(self) -> int:
+        """อัปเดตชื่อทุกคนในชีต (แท็บบัญชีพนักงาน + แท็บบิลรอบนี้) ให้ตรงชื่อ Discord ปัจจุบัน — คืนจำนวนช่องที่แก้"""
+        guild = self.bot.get_guild(self.cfg.guild_id)
+        if guild is None or not self.bot.sheets.ready:
+            return 0
+        names = {str(m.id): m.display_name for m in guild.members if not m.bot}
+        return await self.bot.sheets.sync_staff_names(names, sheet_titles(self.cfg))
+
+    async def _sync_names_on_start(self) -> None:
+        """ตอนเปิดบอท: ตามแก้ชื่อที่พนักงานเปลี่ยนระหว่างบอทปิดอยู่"""
+        await self.bot.wait_until_ready()
+        changed = await self.sync_all_names()
+        if changed:
+            log.info("อัปเดตชื่อพนักงานใน Google Sheets ตอนเปิดบอท %d ช่อง", changed)
+
+    def _queue_name_sync(self, member: discord.Member) -> None:
+        self._pending_names[str(member.id)] = member.display_name
+        if self._name_task is None or self._name_task.done():
+            self._name_task = asyncio.create_task(self._flush_names())
+
+    async def _flush_names(self) -> None:
+        # วนจนคิวว่าง — คนที่เปลี่ยนชื่อระหว่างกำลังเขียนชีตจะถูกเก็บในรอบถัดไป ไม่ตกหล่น
+        while self._pending_names:
+            await asyncio.sleep(NAME_SYNC_DELAY)
+            names, self._pending_names = self._pending_names, {}
+            changed = await self.bot.sheets.sync_staff_names(names, sheet_titles(self.cfg))
+            log.info("พนักงานเปลี่ยนชื่อ %d คน · อัปเดต Google Sheets %d ช่อง", len(names), changed)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
+        """เปลี่ยนชื่อเล่นในเซิร์ฟเวอร์ (nickname)"""
+        if after.guild.id != self.cfg.guild_id or before.display_name == after.display_name:
+            return
+        if has_staff_role(self.cfg, after) and self.bot.sheets.ready:
+            self._queue_name_sync(after)
+
+    @commands.Cog.listener()
+    async def on_user_update(self, before: discord.User, after: discord.User) -> None:
+        """เปลี่ยนชื่อที่แสดง/ชื่อผู้ใช้ของบัญชี Discord — มีผลเฉพาะคนที่ไม่ได้ตั้งชื่อเล่นในเซิร์ฟเวอร์"""
+        if before.display_name == after.display_name:
+            return
+        guild = self.bot.get_guild(self.cfg.guild_id)
+        member = guild.get_member(after.id) if guild is not None else None
+        if member is not None and member.nick is None and has_staff_role(self.cfg, member) and self.bot.sheets.ready:
+            self._queue_name_sync(member)
 
     async def _deny(self, interaction: discord.Interaction) -> bool:
         return await self.bot.get_cog("AttendanceCog")._deny_if_not_staff(interaction)

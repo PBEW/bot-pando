@@ -42,12 +42,15 @@ COIN_HEADERS = ["เวลา", "ลูกค้า", "ID", "+/- เหรีย
 PAYOUT_SHEET = "บัญชีพนักงาน"
 PAYOUT_HEADERS = ["พนักงาน", "ID พนักงาน", "ธนาคาร / ช่องทาง", "เลขบัญชี / พร้อมเพย์", "ชื่อบัญชี", "อัปเดตล่าสุด"]
 
-# บล็อกสรุปด้านขวา (คอลัมน์ Q:T) — คอลัมน์ T ดึงบัญชีรับเงินจากแท็บบัญชีพนักงาน (จับคู่ด้วยชื่อพนักงาน)
+# บล็อกสรุปด้านขวา (คอลัมน์ Q:T) — คอลัมน์ T ดึงบัญชีรับเงินจากแท็บบัญชีพนักงาน
+# จับคู่ด้วย ID ไม่ใช่ชื่อ: ชื่อพนักงาน (Q) → ID ในคอลัมน์ H ของแถวบิล → ID ในคอลัมน์ B ของแท็บบัญชีพนักงาน
+# พนักงานเปลี่ยนชื่อใน Discord บัญชีก็ยังขึ้น (ID ไม่เปลี่ยน)
 _PAYOUT_LOOKUP = (
-    "=ARRAYFORMULA(IF(Q8:Q=\"\",,IFERROR(VLOOKUP(Q8:Q,{"
-    f"'{PAYOUT_SHEET}'!A2:A,'{PAYOUT_SHEET}'!C2:C&\" \"&'{PAYOUT_SHEET}'!D2:D&\" · \"&'{PAYOUT_SHEET}'!E2:E"
+    "=ARRAYFORMULA(IF(Q8:Q=\"\",,IFERROR(VLOOKUP(VLOOKUP(Q8:Q,{G2:G,H2:H},2,FALSE),{"
+    f"'{PAYOUT_SHEET}'!B2:B,'{PAYOUT_SHEET}'!C2:C&\" \"&'{PAYOUT_SHEET}'!D2:D&\" · \"&'{PAYOUT_SHEET}'!E2:E"
     "},2,FALSE),\"⚠️ ยังไม่ได้ให้ข้อมูล\")))"
 )
+PAYOUT_LOOKUP_CELL = "T8"  # แถวสูตรของบล็อกสรุป (Q8:T8)
 WITHDRAW_SHEET = "เบิกเงิน"
 WITHDRAW_HEADERS = ["เลขที่", "วันที่", "เวลา", "รายการ", "💸 จำนวนเงิน", "ผู้เบิก", "ID ผู้เบิก", "หมายเหตุ", "รอบบิล", "วันทำงาน"]
 
@@ -774,6 +777,67 @@ class SheetsClient:
         else:
             ws.append_row(row, value_input_option="RAW", table_range="A1")
 
+    # ------------------------------------------------ ชื่อพนักงานเปลี่ยน
+    async def sync_staff_names(self, names: dict[str, str], titles: list[str]) -> int:
+        """อัปเดตชื่อพนักงานตามชื่อ Discord ปัจจุบัน (names = {ID: ชื่อ})
+        แก้คอลัมน์ A ของแท็บบัญชีพนักงาน + คอลัมน์ G (พนักงาน) ของแท็บบิลใน titles — จับคู่ด้วย ID
+        คืนจำนวนช่องที่แก้ (0 = ชื่อตรงอยู่แล้ว หรือเขียนไม่สำเร็จ)"""
+        if not self.ready or not names:
+            return 0
+        async with self._lock:
+            try:
+                return await asyncio.to_thread(self._sync_names_sync, names, titles)
+            except Exception:  # noqa: BLE001
+                log.exception("อัปเดตชื่อพนักงานใน Google Sheets ไม่สำเร็จ")
+                return 0
+
+    def _sync_names_sync(self, names: dict[str, str], titles: list[str]) -> int:
+        assert self._spreadsheet is not None
+        existing = {ws.title for ws in self._spreadsheet.worksheets()}
+        # (แท็บ, คอลัมน์ชื่อ, คอลัมน์ ID) — อ่านทุกแท็บในคำขอเดียว แล้วเขียนเฉพาะช่องที่ชื่อไม่ตรงในคำขอเดียว
+        targets = [(PAYOUT_SHEET, "A", "B")] if PAYOUT_SHEET in existing else []
+        targets += [(t, "G", "H") for t in dict.fromkeys(titles) if t in existing]
+        if not targets:
+            return 0
+        got = self._spreadsheet.values_batch_get(
+            [f"'{title}'!{name_col}2:{id_col}" for title, name_col, id_col in targets]
+        ).get("valueRanges", [])
+        data = []
+        for (title, name_col, _), block in zip(targets, got):
+            for offset, row in enumerate(block.get("values", [])):
+                staff_id = str(row[1]).strip().lstrip("'") if len(row) > 1 else ""
+                new_name = names.get(staff_id)
+                old_name = row[0] if row else ""
+                if new_name and old_name and old_name != new_name:
+                    data.append({"range": f"'{title}'!{name_col}{offset + 2}", "values": [[new_name]]})
+        if data:
+            # RAW: ชื่อที่ขึ้นต้นด้วย = หรือ + ต้องไม่กลายเป็นสูตร
+            self._spreadsheet.values_batch_update({"valueInputOption": "RAW", "data": data})
+        return len(data)
+
+    def _relink_payout_lookup_sync(self) -> int:
+        """เปลี่ยนสูตรคอลัมน์ T (บัญชีรับเงิน) ของแท็บรายวัน/สัปดาห์ที่มีอยู่แล้วให้จับคู่ด้วย ID
+        แก้เฉพาะแท็บที่ T8 เป็นสูตรดึงบัญชีแบบเดิม — อ่าน 1 ครั้ง เขียน 1 ครั้ง ไม่ว่าจะมีกี่แท็บ"""
+        assert self._spreadsheet is not None
+        tabs = [ws.title for ws in self._spreadsheet.worksheets() if ws.title.startswith(("Day_", "Cycle_"))]
+        if not tabs:
+            return 0
+        got = self._spreadsheet.values_batch_get(
+            [f"'{t}'!{PAYOUT_LOOKUP_CELL}" for t in tabs], params={"valueRenderOption": "FORMULA"}
+        ).get("valueRanges", [])
+        stale = []
+        for title, block in zip(tabs, got):
+            formula = str(((block.get("values") or [[""]])[0] or [""])[0])
+            # สูตรเดิมจับคู่ด้วยชื่อ (VLOOKUP(Q8:Q,…) — สูตรใหม่ซ้อน VLOOKUP หา ID ก่อน
+            if PAYOUT_SHEET in formula and "VLOOKUP(VLOOKUP(" not in formula.upper():
+                stale.append(title)
+        if stale:
+            self._spreadsheet.values_batch_update({
+                "valueInputOption": "USER_ENTERED",
+                "data": [{"range": f"'{t}'!{PAYOUT_LOOKUP_CELL}", "values": [[_PAYOUT_LOOKUP]]} for t in stale],
+            })
+        return len(stale)
+
     def _restyle_sync(self, cycle_title: str, day_title: str | None = None) -> list[str]:
         done = []
         ws = self._withdraw_ws()
@@ -788,6 +852,9 @@ class SheetsClient:
             if title in existing:
                 self._init_ws(existing[title])
                 done.append(title)
+        relinked = self._relink_payout_lookup_sync()
+        if relinked:
+            done.append(f"สูตรบัญชีรับเงินจับคู่ด้วย ID {relinked} แท็บ")
         removed = self._cleanup_empty_days_sync()
         if removed:
             done.append(f"ลบแท็บรายวันที่ไม่มีรายได้ {removed} แท็บ")

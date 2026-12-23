@@ -106,6 +106,11 @@ class AdminCog(commands.Cog):
         if vip is not None:
             members = await vip.sync_vip_sheet()
             extra += f"\n💎 อัปเดตแท็บสมาชิก VIP {members} คน"
+        staff = self.bot.get_cog("StaffPanelCog")
+        if staff is not None:
+            renamed = await staff.sync_all_names()
+            if renamed:
+                extra += f"\n✏️ อัปเดตชื่อพนักงานที่เปลี่ยนชื่อใน Discord {renamed} ช่อง"
         await interaction.followup.send(
             embed=discord.Embed(
                 description=f"✅ จัดรูปแบบแล้ว: {', '.join(f'`{t}`' for t in done)}{extra}\n{url}",
